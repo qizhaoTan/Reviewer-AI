@@ -8,7 +8,6 @@ import (
 
 	"github.com/qizhaoTan/Reviewer-AI/internal/gitdiff"
 	"github.com/qizhaoTan/Reviewer-AI/internal/log"
-	"github.com/qizhaoTan/Reviewer-AI/internal/prompt"
 	"github.com/qizhaoTan/Reviewer-AI/internal/review"
 	"github.com/qizhaoTan/Reviewer-AI/internal/store"
 	"github.com/qizhaoTan/Reviewer-AI/internal/tool"
@@ -65,8 +64,8 @@ func (i *Interactive) Reply(ctx context.Context, runID, findingID, userReply str
 		return nil, fmt.Errorf("run %s does not exist", runID)
 	}
 
-	if !prompt.MatchesIgnorePolicy(run.Messages, i.Deps.Ignore) {
-		return nil, fmt.Errorf("ignore rules have changed; start a new review before discussing this finding")
+	if !i.Deps.matchesToolPolicy(run.Messages) {
+		return nil, fmt.Errorf("file exclusions or MySQL sources have changed; start a new review before discussing this finding")
 	}
 	idx := indexOfFinding(run.Findings, findingID)
 	if idx < 0 {
@@ -116,6 +115,10 @@ func (i *Interactive) Rereview(ctx context.Context, runID string) (*store.Run, e
 	}
 	if base == nil {
 		return nil, fmt.Errorf("run %s does not exist", runID)
+	}
+	// Carried findings include their discussions and earlier tool results.
+	if !i.Deps.matchesToolPolicy(base.Messages) {
+		return nil, fmt.Errorf("file exclusions or MySQL sources have changed; start a new review before re-reviewing this run")
 	}
 
 	repoAbs, branch, baseRev := splitRunKey(base.RepoPath)

@@ -130,7 +130,7 @@ func TestBuildInitial(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			msgs := BuildInitial(tt.changes, tt.languagePrompt)
+			msgs := BuildInitial(tt.changes, tt.languagePrompt, nil, nil)
 
 			if len(msgs) != 2 {
 				t.Fatalf("len(msgs) = %d, want 2", len(msgs))

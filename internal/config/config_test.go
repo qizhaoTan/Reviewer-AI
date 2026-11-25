@@ -44,6 +44,21 @@ func TestLoad(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "grep-specific exclusions",
+			content: `{"ignore":["*.log"],"grep_ignore":["*.tbl","conf/generated/**"]}`,
+			want:    &File{Ignore: []string{"*.log"}, GrepIgnore: []string{"*.tbl", "conf/generated/**"}},
+		},
+		{
+			name:    "invalid grep exclusion",
+			content: `{"grep_ignore":["../*.tbl"]}`,
+			wantErr: true,
+		},
+		{
+			name:    "invalid MySQL source without DSN environment variable",
+			content: `{"mysql":{"items":{"dsn_env":"  "}}}`,
+			wantErr: true,
+		},
+		{
 			name: "malformed json: trailing comma",
 			content: `{
 				"models": {},

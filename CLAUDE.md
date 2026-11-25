@@ -25,7 +25,7 @@ Reviewer-AI 是一个用大语言模型审查 Git 变更的 Go 命令行工具�
 - `internal/provider` —— 把 OpenAI 和 Anthropic 的 SDK 统一封装到 `schema.IProvider` 接口后面（`Generate(ctx, messages, tools) (*Message, error)`），双向翻译工具调用与各自原生协议。
 - `internal/prompt` —— 拼装各阶段的提示词。措辞集中定义在这里，方便单独迭代而不影响调用方。
 - `internal/tool` —— 模型可调用的工具，每个实现 `ITool`（`Definition()` + `Execute(ctx, repoRoot, args) Result`）。`FindToolByName` 负责分发。
-  - 只读工具（三阶段共用）：`ReadFileTool`、`GlobTool`、`GrepTool`
+  - 只读工具（三阶段共用）：`ReadFileTool`、`GlobTool`、`GrepTool`。只有 `GrepTool` 额外应用 `grep_ignore`。配置具名 MySQL 数据源后，`MySQLTool` 按来源用途提供只读查表。
   - 收尾工具（每阶段专属）：`SubmitReviewTool`（`submit_review`）、`CritiqueVerdictTool`（`submit_verdict`）、`WithdrawFindingTool`（`withdraw_finding`）
 
 **编排层**
@@ -47,7 +47,7 @@ Reviewer-AI 是一个用大语言模型审查 Git 变更的 Go 命令行工具�
 - **复核用独立的 ctx，不共享初审的超时预算** —— 复核是一批全新的模型调用，不该去分初审剩下的时间。
 - **复核失败不把运行标记为 failed** —— 留在 `in_progress`，初审结果仍然有效，下次可续跑。
 - **工具调用去重** —— 实测模型判定改动无误后不会收工，而是反复搜同一个符号（20 行改动里同一个常量被 grep 6 次），把审查从几轮拖到二十几轮。这不是上下文丢失，历史结果确实还在上下文里，模型只是没去看。
-- **`readOnlyTools()` 每次返回新切片** —— 调用方会往返回值上 append 各自的收尾工具，共享底层数组会让两次 append 互相覆盖。
+- **三个阶段各自追加收尾工具** —— 初审和复核复制公共工具切片后再 append，避免覆盖其他阶段的收尾工具。MySQL 数据源名称、用途和连接目标参与历史匹配，避免跨库复用旧查询结果。
 
 ## 工程约定
 

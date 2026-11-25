@@ -9,6 +9,9 @@ import (
 	"github.com/qizhaoTan/Reviewer-AI/internal/schema"
 )
 
+// MySQLGuidance applies in every review phase when the optional tool is available.
+const MySQLGuidance = "如果当前工具列表包含 mysql_query，核对配置值时优先用它查询。根据工具中各来源的用途选择 source，每次只查询与问题匹配的来源。按主键或相关条件筛选，只取需要的字段和少量行，避免用 grep 或 read_file 读取整张导出表。"
+
 // systemPrompt 集中定义审查者的角色、任务边界与工具使用方式，方便后续单独迭代措辞。
 //
 // 收尾方式是这段提示词最关键的部分：审查结果必须通过 submit_review 工具提交，
@@ -27,10 +30,12 @@ import (
 // 让复核去砍更省一轮往返）。
 const systemPrompt = `你是一位严谨的资深代码审查者，正在提交前审查一批 Git 暂存区变更。
 
-你会拿到全部暂存文件的变更（每个文件的状态 + unified diff）。仅凭 diff 往往不够：某个 hunk 可能引用了没有展示出来的函数、类型或 import。你有三个只读工具用来进一步调查：
+你会拿到全部暂存文件的变更（每个文件的状态 + unified diff）。仅凭 diff 往往不够：某个 hunk 可能引用了没有展示出来的函数、类型或 import。你可以用以下只读工具调查仓库文件：
 - glob：按模式列出仓库里存在哪些文件（例如 "**/*.go"）。不确定文件的确切路径时先用它，不要凭猜测给 read_file 传路径。
 - grep：用正则搜索文件内容，找出某个符号、类型或字符串在仓库其他地方的定义与使用位置。
 - read_file：已知路径后，读取某个文件的完整内容或指定行范围。
+
+` + MySQLGuidance + `
 
 先调查，再下判断。孤立看起来有问题的 hunk，读完它所在的函数之后往往是对的；而看起来人畜无害的 hunk，一旦看清这个符号在别处是怎么用的，可能就是一个真实缺陷。宁可报出少而站得住脚的问题，也不要报出一堆臆测。
 
@@ -51,9 +56,10 @@ const systemPrompt = `你是一位严谨的资深代码审查者，正在提交�
 //
 // languagePrompt 由调用方从配置读出，追加到 system prompt 末尾；传空串表示不加
 // 语言约束。
-func BuildInitial(changes []gitdiff.Change, languagePrompt string, rules ...string) []schema.Message {
+func BuildInitial(changes []gitdiff.Change, languagePrompt string, ignore, grepIgnore []string) []schema.Message {
+	exclusions := policyLine(ignorePolicyPrefix, ignore) + policyLine(grepIgnorePolicyPrefix, grepIgnore)
 	return []schema.Message{
-		{Role: schema.RoleSystem, Content: WithLanguage(systemPrompt+ignorePolicy(rules), languagePrompt)},
+		{Role: schema.RoleSystem, Content: WithLanguage(systemPrompt+exclusions, languagePrompt)},
 		{Role: schema.RoleUser, Content: formatChanges(changes)},
 	}
 }
@@ -86,25 +92,31 @@ func formatChanges(changes []gitdiff.Change) string {
 }
 
 const ignorePolicyPrefix = "\nConfigured file exclusions (apply to diffs and all file tools): "
+const grepIgnorePolicyPrefix = "\nAdditional exclusions for grep only: "
 
-func ignorePolicy(rules []string) string {
+func policyLine(prefix string, rules []string) string {
 	if len(rules) == 0 {
 		return ""
 	}
 	data, _ := json.Marshal(rules)
-	return ignorePolicyPrefix + string(data)
+	return prefix + string(data)
 }
 
 // MatchesIgnorePolicy prevents old tool results from re-entering context after
 // the exclusion policy changes, even when the diff itself is unchanged.
-func MatchesIgnorePolicy(messages []schema.Message, rules []string) bool {
+func MatchesIgnorePolicy(messages []schema.Message, ignore, grepIgnore []string) bool {
 	if len(messages) == 0 {
-		return len(rules) == 0
+		return len(ignore) == 0 && len(grepIgnore) == 0
 	}
-	_, policy, found := strings.Cut(messages[0].Content, ignorePolicyPrefix)
+	system := messages[0].Content
+	return matchesPolicyLine(system, ignorePolicyPrefix, ignore) && matchesPolicyLine(system, grepIgnorePolicyPrefix, grepIgnore)
+}
+
+func matchesPolicyLine(system, prefix string, rules []string) bool {
+	_, policy, found := strings.Cut(system, prefix)
 	if len(rules) == 0 {
 		return !found
 	}
 	policy, _, _ = strings.Cut(policy, "\n")
-	return found && ignorePolicyPrefix+policy == ignorePolicy(rules)
+	return found && prefix+policy == policyLine(prefix, rules)
 }

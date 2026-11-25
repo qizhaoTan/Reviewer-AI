@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/qizhaoTan/Reviewer-AI/internal/ignore"
@@ -91,13 +92,22 @@ func (c Critique) MaxTurnsOrDefault() int {
 	return c.MaxTurns
 }
 
+// MySQL describes one named, read-only configuration database.
+type MySQL struct {
+	DSNEnv      string `json:"dsn_env"`
+	Description string `json:"description"`
+}
+
 // File 是 config.json 的顶层结构。
 type File struct {
 	// Ignore excludes matching paths from diffs and all file tools.
-	Ignore   []string               `json:"ignore"`
-	Models   map[string]ModelConfig `json:"models"`
-	Roles    Roles                  `json:"roles"`
-	Critique Critique               `json:"critique"`
+	Ignore []string `json:"ignore"`
+	// GrepIgnore excludes additional paths from grep searches only.
+	GrepIgnore []string               `json:"grep_ignore"`
+	Models     map[string]ModelConfig `json:"models"`
+	Roles      Roles                  `json:"roles"`
+	Critique   Critique               `json:"critique"`
+	MySQL      map[string]*MySQL      `json:"mysql"`
 
 	// AutoStage 为 true 时，命令行审查在采集变更前先执行一次 `git add -A`，
 	// 省掉"忘了 add 导致审查看到空暂存区"的来回。默认 false：自动改动索引
@@ -132,10 +142,38 @@ func Load(path string) (*File, error) {
 	if err := json.Unmarshal(data, &f); err != nil {
 		return nil, fmt.Errorf("parse config file %q: %w", path, err)
 	}
-	if err := ignore.Validate(f.Ignore); err != nil {
+	if err := f.validateExclusions(); err != nil {
+		return nil, fmt.Errorf("config %q: %w", path, err)
+	}
+	if err := f.validateMySQL(); err != nil {
 		return nil, fmt.Errorf("config %q: %w", path, err)
 	}
 	return &f, nil
+}
+
+func (f *File) validateExclusions() error {
+	if err := ignore.Validate(f.Ignore); err != nil {
+		return err
+	}
+	if err := ignore.Validate(f.GrepIgnore); err != nil {
+		return fmt.Errorf("grep_ignore: %w", err)
+	}
+	return nil
+}
+
+func (f *File) validateMySQL() error {
+	for name, db := range f.MySQL {
+		if db == nil {
+			continue
+		}
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("mysql database name is empty; give each database a name")
+		}
+		if strings.TrimSpace(db.DSNEnv) == "" {
+			return fmt.Errorf("mysql[%q].dsn_env is empty; specify the environment variable containing its DSN", name)
+		}
+	}
+	return nil
 }
 
 // Resolve 按 roles.primary 从 models 中查找当前生效的模型配置。
@@ -200,7 +238,7 @@ func LoadMerged(basePath, projectDir string) (*File, error) {
 		if err := json.Unmarshal(data, &layer); err != nil {
 			return nil, fmt.Errorf("parse config file %q: %w", path, err)
 		}
-		if err := ignore.Validate(layer.Ignore); err != nil {
+		if err := layer.validateExclusions(); err != nil {
 			return nil, fmt.Errorf("config %q: %w", path, err)
 		}
 		mergeObjects(merged, obj)
@@ -216,6 +254,9 @@ func LoadMerged(basePath, projectDir string) (*File, error) {
 	var f File
 	if err := json.Unmarshal(data, &f); err != nil {
 		return nil, fmt.Errorf("parse merged config: %w", err)
+	}
+	if err := f.validateMySQL(); err != nil {
+		return nil, fmt.Errorf("merged config from %q and %q: %w", basePath, projectPath, err)
 	}
 	return &f, nil
 }

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -193,7 +194,7 @@ func runReview(args []string) {
 	}
 	defer db.Close()
 
-	deps, err := buildDeps(cfgFile, modelCfg, changes, anchorFileReader(ctx, repoAbs, cfgFile.Ignore...))
+	deps, _, err := buildDeps(cfgFile, modelCfg, changes, anchorFileReader(ctx, repoAbs, cfgFile.Ignore...))
 	if err != nil {
 		fail("%v", err)
 	}
@@ -312,15 +313,32 @@ func fail(format string, args ...any) {
 	os.Exit(1)
 }
 
-// readOnlyTools 是三个阶段（初审 / 复核 / reply）共用的只读工具。
-// 每次都新建一份切片而不是共享一个包级变量：调用方会往返回值上 append
-// 各自的收尾工具，共享底层数组会让两次 append 互相覆盖。
-func readOnlyTools(rules ...string) []tool.ITool {
-	return []tool.ITool{
-		tool.ReadFileTool{Ignore: rules},
-		tool.GlobTool{Ignore: rules},
-		tool.GrepTool{Ignore: rules},
+// readOnlyTools returns the tools shared by all stages and the MySQL source identity for run reuse.
+func readOnlyTools(cfg *config.File) ([]tool.ITool, string, error) {
+	tools := []tool.ITool{
+		tool.ReadFileTool{Ignore: cfg.Ignore},
+		tool.GlobTool{Ignore: cfg.Ignore},
+		tool.GrepTool{Ignore: slices.Concat(cfg.Ignore, cfg.GrepIgnore)},
 	}
+	sources := make(map[string]tool.MySQLSource)
+	for name, source := range cfg.MySQL {
+		if source == nil {
+			continue
+		}
+		dsn := os.Getenv(source.DSNEnv)
+		if dsn == "" {
+			return nil, "", fmt.Errorf("MySQL source %q: set environment variable %q to the read-only account's DSN", name, source.DSNEnv)
+		}
+		sources[name] = tool.MySQLSource{Description: source.Description, DSN: dsn}
+	}
+	if len(sources) == 0 {
+		return tools, "", nil
+	}
+	mysql, err := tool.NewMySQLTool(sources)
+	if err != nil {
+		return nil, "", err
+	}
+	return append(tools, mysql), mysql.PolicyKey(), nil
 }
 
 // buildDeps 组装跑一次审查所需的依赖。Store 由调用方填——两条入口
@@ -328,20 +346,26 @@ func readOnlyTools(rules ...string) []tool.ITool {
 //
 // 收尾工具三个阶段各不相同：初审用 submit_review 提交意见，复核用
 // submit_verdict 给单条意见下裁决，reply 用 withdraw_finding 撤回。
-func buildDeps(cfgFile *config.File, modelCfg config.ModelConfig, changes []gitdiff.Change, readFile review.FileReader) (engine.Deps, error) {
+func buildDeps(cfgFile *config.File, modelCfg config.ModelConfig, changes []gitdiff.Change, readFile review.FileReader) (engine.Deps, []tool.ITool, error) {
 	llm, err := provider.New(modelCfg.ToProviderConfig())
 	if err != nil {
-		return engine.Deps{}, fmt.Errorf("create provider: %w", err)
+		return engine.Deps{}, nil, fmt.Errorf("create provider: %w", err)
+	}
+	readTools, mysqlPolicy, err := readOnlyTools(cfgFile)
+	if err != nil {
+		return engine.Deps{}, nil, err
 	}
 	return engine.Deps{
 		Ignore:              cfgFile.Ignore,
+		GrepIgnore:          cfgFile.GrepIgnore,
+		MySQLPolicy:         mysqlPolicy,
 		LLM:                 llm,
-		Tools:               append(readOnlyTools(cfgFile.Ignore...), tool.SubmitReviewTool{Changes: changes, ReadFile: readFile}),
-		CritiqueTools:       append(readOnlyTools(cfgFile.Ignore...), tool.CritiqueVerdictTool{}),
+		Tools:               append(slices.Clone(readTools), tool.SubmitReviewTool{Changes: changes, ReadFile: readFile}),
+		CritiqueTools:       append(slices.Clone(readTools), tool.CritiqueVerdictTool{}),
 		CritiqueConcurrency: cfgFile.Critique.ConcurrencyOrDefault(),
 		CritiqueMaxTurns:    cfgFile.Critique.MaxTurnsOrDefault(),
 		LanguagePrompt:      cfgFile.LanguagePromptOrDefault(),
-	}, nil
+	}, readTools, nil
 }
 
 // buildInteractive 为 Web 侧装配交互能力。返回的 Interactive 还缺 Deps.Store，
@@ -371,13 +395,13 @@ func buildInteractive(configPath string) (*engine.Interactive, error) {
 	// 哪一个，拿不到 repoAbs 就构造不出 reader。代价是 Web 侧增量重审只能在 diff
 	// 内定位 anchor，落到 hunk 外的 anchor 会退化成文件级意见。要补的话得让
 	// engine 在 Run 时按 repoRoot 现场构造 reader，而不是在这里预先装配。
-	deps, err := buildDeps(cfgFile, modelCfg, nil, nil)
+	deps, readTools, err := buildDeps(cfgFile, modelCfg, nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	return &engine.Interactive{
 		Deps:       deps,
-		ReplyTools: append(readOnlyTools(cfgFile.Ignore...), tool.WithdrawFindingTool{}),
+		ReplyTools: append(readTools, tool.WithdrawFindingTool{}),
 		Timeout:    modelCfg.Timeout(),
 		AutoStage:  cfgFile.AutoStage,
 	}, nil

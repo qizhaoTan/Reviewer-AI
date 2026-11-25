@@ -41,9 +41,13 @@ type Deps struct {
 	// Ignore is the policy used by the file tools and snapshot loader. It also
 	// prevents reuse of model context collected under a different policy.
 	Ignore []string
-	LLM    schema.IProvider
-	Store  *store.Store
-	Tools  []tool.ITool
+	// GrepIgnore additionally excludes files from grep results.
+	GrepIgnore []string
+	// MySQLPolicy is the non-secret fingerprint of the configured MySQL sources.
+	MySQLPolicy string
+	LLM         schema.IProvider
+	Store       *store.Store
+	Tools       []tool.ITool
 
 	// CritiqueTools 是复核阶段可用的工具：只读工具加上 submit_verdict。
 	// 与 Tools 分开是因为两个阶段的收尾工具不同——复核者不该看到
@@ -88,7 +92,7 @@ type Deps struct {
 func Run(ctx context.Context, deps Deps, repoAbs, branch, baseRev string, changes []gitdiff.Change, timeout time.Duration) (*store.Run, error) {
 	runKey := buildRunKey(repoAbs, branch, baseRev)
 
-	run, err := resumeOrStartRun(ctx, deps.Store, runKey, baseRev, changes, deps.LanguagePrompt, deps.Fresh, deps.Ignore...)
+	run, err := resumeOrStartRun(ctx, deps, runKey, baseRev, changes)
 	if err != nil {
 		return nil, fmt.Errorf("resume or start run: %w", err)
 	}
@@ -320,17 +324,17 @@ const baseKeySuffix = "#base="
 // 用内容 hash 而不是"最新一条记录"做比较，是为了覆盖 git stash / stash pop
 // 这类场景——旧记录不会因为不是最新就被忽略，只要内容相同就能找到。
 //
-// fresh 为 true 时跳过上面整套匹配，无条件新建一条记录，见 Deps.Fresh。
-func resumeOrStartRun(ctx context.Context, db *store.Store, runKey, baseRev string, changes []gitdiff.Change, languagePrompt string, fresh bool, rules ...string) (*store.Run, error) {
+// Deps.Fresh 为 true 时跳过上面整套匹配，无条件新建一条记录。
+func resumeOrStartRun(ctx context.Context, deps Deps, runKey, baseRev string, changes []gitdiff.Change) (*store.Run, error) {
 	hash := gitdiff.SnapshotHash(changes)
-	matched, err := db.LoadRunByHash(ctx, runKey, hash)
+	matched, err := deps.Store.LoadRunByHash(ctx, runKey, hash)
 	if err != nil {
 		return nil, fmt.Errorf("load run by hash: %w", err)
 	}
-	if matched != nil && !prompt.MatchesIgnorePolicy(matched.Messages, rules) {
+	if matched != nil && !deps.matchesToolPolicy(matched.Messages) {
 		matched = nil
 	}
-	if fresh && matched != nil {
+	if deps.Fresh && matched != nil {
 		log.Info("已指定 fresh，忽略可复用的历史记录，重新开始审查", "ignoredRunID", matched.ID, "ignoredStatus", matched.Status)
 		matched = nil
 	}
@@ -345,18 +349,29 @@ func resumeOrStartRun(ctx context.Context, db *store.Store, runKey, baseRev stri
 		// StatusFailed 或其他状态：不复用，走下面的新建分支。
 	}
 
+	messages := prompt.BuildInitial(changes, deps.LanguagePrompt, deps.Ignore, deps.GrepIgnore)
+	messages[0].MySQLPolicy = deps.MySQLPolicy
 	run := &store.Run{
 		ID:       store.NewRunID(),
 		RepoPath: runKey,
 		Status:   store.StatusInProgress,
 		Snapshot: changes,
-		Messages: prompt.BuildInitial(changes, languagePrompt, rules...),
+		Messages: messages,
 		BaseRev:  baseRev,
 	}
-	if err := db.SaveRun(ctx, *run); err != nil {
+	if err := deps.Store.SaveRun(ctx, *run); err != nil {
 		return nil, fmt.Errorf("save initial run: %w", err)
 	}
 	return run, nil
+}
+
+// matchesToolPolicy guards every path that reuses previous tool results.
+func (d Deps) matchesToolPolicy(messages []schema.Message) bool {
+	var previousMySQLPolicy string
+	if len(messages) > 0 {
+		previousMySQLPolicy = messages[0].MySQLPolicy
+	}
+	return previousMySQLPolicy == d.MySQLPolicy && prompt.MatchesIgnorePolicy(messages, d.Ignore, d.GrepIgnore)
 }
 
 // setMessages 更新 run 的 Messages 并立即落盘。engine 内部只应通过这个函数（以及

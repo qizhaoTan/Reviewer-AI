@@ -148,6 +148,8 @@ Create `~/.reviewer/config.json`. Use `-config` or the `$REVIEWER_AI_CONFIG` env
 | `critique.concurrency` | Number of concurrent verification tasks. |
 | `critique.max_turns` | Maximum number of tool-call turns for verifying one finding. |
 | `ignore` | Optional array of file exclusion globs; empty by default. Applies to Git diffs, `read_file`, `glob`, and `grep`. `no_ignore` does not bypass these rules. |
+| `grep_ignore` | Extra exclusion globs for `grep` only. Defaults to an empty list and uses the same syntax as `ignore`. The exclusions apply even with an explicit search glob or `no_ignore`. |
+| `mysql` | Optional named MySQL sources. For each source, `dsn_env` names the environment variable containing its connection string and `description` tells the model when to use it. |
 | `auto_stage` | When `true`, runs `git add -A` before reviewing. |
 | `language_prompt` | Optional output-language instruction appended verbatim to the system prompt. If omitted, the default is `- Your response needs to be in Chinese!!!（你的回复必须使用中文）`. Set it as above for English, or use an empty string (`""`) to leave the language up to the model. |
 
@@ -158,7 +160,8 @@ At startup, the global configuration is loaded first, followed by `.reviewer/con
   "models": {
     "my-model": { "timeout_seconds": 300 }
   },
-  "ignore": ["*.log", "logs/**", "**/generated/**"]
+  "ignore": ["*.log", "logs/**", "**/generated/**"],
+  "grep_ignore": ["*.tbl"]
 }
 ```
 
@@ -168,7 +171,39 @@ Objects are merged recursively by field, so other parameters for the model above
 
 Ignore patterns use `/` as the path separator and support `*`, `?`, and `**` as a complete path segment. `*.log` matches files with that suffix at any depth; `logs/**` is relative to the reviewed repository root; `logs/` matches directories named `logs` and their descendants at any depth, while `/logs/` matches only at the root. Negation with `!`, character classes, brace expansion, and backslash escapes are not supported. File tools also reject access when a symlink points to an ignored target.
 
-Rules filter both staged and `-base` diffs before review snapshots and content hashes are generated. Changing the rules prevents reuse of old model context. Previous records remain browsable, but require a new review before further discussion. `auto_stage` still runs `git add -A`, and the clean-worktree and merge-conflict checks for `-base` retain their original scope.
+`ignore` filters staged and `-base` diffs before Reviewer-AI creates a snapshot. In the example above, `grep_ignore` skips `.tbl` files at any depth during content searches. Diffs, `glob`, and `read_file` can still show those files. Set `"grep_ignore": []` in the project config to clear inherited search exclusions. The exclusions apply after `auto_stage` and the `-base` worktree and merge checks.
+
+### Look up configuration values in MySQL
+
+Add any number of named sources to the project's `.reviewer/config.json`. Choose a name and describe what each source contains. You can add these fields to your existing model configuration.
+
+```json
+{
+  "grep_ignore": ["*.tbl"],
+  "mysql": {
+    "game_config": {
+      "description": "Character levels, experience requirements, and stats. Use this source to check the experience required for a level.",
+      "dsn_env": "REVIEWER_GAME_CONFIG_DSN"
+    },
+    "events": {
+      "description": "Limited-time event conditions, dates, and rewards. Use this source to check event rules.",
+      "dsn_env": "REVIEWER_EVENTS_DSN"
+    }
+  }
+}
+```
+
+Set both environment variables before starting `cr` or `cr web`. Each variable holds a MySQL DSN in the form `USER:PASSWORD@tcp(DB_HOST:PORT)/DB_NAME`. Grant each account `SELECT` only on the tables it needs. Project settings override individual fields by source name. Set `"mysql": {"events": null}` to disable one source or `"mysql": null` to disable all sources.
+
+The model sees the source names and their descriptions. To look up the experience required for level 350, it can call `mysql_query` with these arguments.
+
+```json
+{"source":"game_config","operation":"select","table":"base_account_level","columns":["exp"],"filters":[{"column":"level","op":"eq","value":350}],"limit":1}
+```
+
+Use `list_tables` to find a table by name fragment and `describe_table` to discover its columns. Queries run in read-only transactions and return 10 rows by default, up to 50 rows and 16 KiB of output per call. Reviewer-AI sends results to the configured model and stores them in the local SQLite review history.
+
+Start a new review after changing exclusions or switching sources. If only the MySQL data changed and the Git diff is identical, use `cr -fresh` to run the review again.
 
 ## Usage
 
@@ -266,6 +301,7 @@ Initial review, verification, and discussion share these read-only tools:
 | `glob` | Find files by pattern, such as `internal/**/*.go`; up to 100 results. |
 | `grep` | Search file contents with a regular expression; supports `files_with_matches` and `content` output modes; up to 250 results. |
 | `read_file` | Read a whole file or a range of lines. |
+| `mysql_query` | Choose a configured source by purpose, discover tables and columns, or read selected fields from matching rows. |
 
 Each stage also has a dedicated finishing tool: `submit_review` submits structured findings during the initial review, `submit_verdict` returns a verdict on one finding during verification, and `withdraw_finding` retracts a finding during a web discussion.
 

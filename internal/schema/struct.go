@@ -29,6 +29,10 @@ type Message struct {
 	// SenderID 是消息发送者的平台唯一标识（如飞书 open_id）。
 	// 仅用于展示（Web 查看器把 user 消息渲染为真实姓名），不参与大模型上下文。
 	SenderID string `json:"sender_id,omitempty"`
+
+	// MySQLPolicy identifies the sources available when a review started. Stored
+	// on its first system message for history reuse, never sent to the provider.
+	MySQLPolicy string `json:"mysql_policy,omitempty"`
 }
 
 // ToolCall 代表模型请求调用某个具体的工具
