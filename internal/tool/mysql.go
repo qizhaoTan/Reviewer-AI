@@ -46,14 +46,14 @@ func NewMySQLTool(sources map[string]MySQLSource) (*MySQLTool, error) {
 		source := sources[name]
 		cfg, err := mysql.ParseDSN(source.DSN)
 		if err != nil || cfg.DBName == "" {
-			return nil, fmt.Errorf("MySQL source %q: set the configured environment variable to a valid MySQL DSN with a database name", name)
+			return nil, fmt.Errorf("MySQL source %q: set its DSN to a valid MySQL DSN with a database name, such as USER:PASSWORD@tcp(HOST:PORT)/DB_NAME", name)
 		}
 		cfg.MultiStatements = false
 		cfg.AllowAllFiles = false
 		cfg.InterpolateParams = false
 		connector, err := mysql.NewConnector(cfg)
 		if err != nil {
-			return nil, fmt.Errorf("MySQL source %q: check the DSN settings in its environment variable", name)
+			return nil, fmt.Errorf("MySQL source %q: check the settings in its DSN", name)
 		}
 		t.connectors[name] = connector
 		descriptions[name] = source.Description

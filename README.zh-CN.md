@@ -150,7 +150,7 @@ $gobin = "$(go env GOPATH)\bin"
 | `critique.max_turns` | 单条意见复核时允许的最大工具调用轮数。 |
 | `ignore` | 可选的文件忽略 glob 数组，默认空。统一排除 Git diff、`read_file`、`glob`、`grep`，`no_ignore` 不会绕过这些规则。 |
 | `grep_ignore` | 仅供 `grep` 使用的额外排除规则，默认空，语法与 `ignore` 相同。显式指定搜索 glob 或 `no_ignore` 仍会排除匹配文件。 |
-| `mysql` | 可选的具名 MySQL 数据源。每个来源用 `dsn_env` 指定连接串所在的环境变量，用 `description` 告诉模型何时查这个库。 |
+| `mysql` | 可选的具名 MySQL 数据源。每个来源用 `dsn` 直接填连接串（或用 `dsn_env` 指定连接串所在的环境变量，两者都填时以 `dsn` 为准），用 `description` 告诉模型何时查这个库。 |
 | `auto_stage` | 为 true 时审查前自动 `git add -A`。 |
 | `language_prompt` | 可选，覆盖默认的输出语言指令，整段照抄进 system prompt 末尾。不写时用默认值 `- Your response needs to be in Chinese!!!（你的回复必须使用中文）`；显式配成空字符串 `""` 表示不加任何语言约束，由模型自己决定语言。 |
 
@@ -191,7 +191,7 @@ $gobin = "$(go env GOPATH)\bin"
   "mysql": {
     "game_config": {
       "description": "角色升级、经验和属性配置。核对某一级所需经验时查这个库。",
-      "dsn_env": "REVIEWER_GAME_CONFIG_DSN"
+      "dsn": "USER:PASSWORD@tcp(DB_HOST:PORT)/DB_NAME"
     },
     "events": {
       "description": "限时活动的开放条件、日期和奖励。核对活动规则时查这个库。",
@@ -201,7 +201,7 @@ $gobin = "$(go env GOPATH)\bin"
 }
 ```
 
-在启动 `cr` 或 `cr web` 的环境中设置这两个变量。每个变量保存完整的 MySQL DSN，格式如 `USER:PASSWORD@tcp(DB_HOST:PORT)/DB_NAME`。为每个账号授予所需库表的 `SELECT` 权限即可。项目配置按来源名覆盖字段，`"mysql": {"events": null}` 关闭单个来源，`"mysql": null` 关闭全部来源。
+`dsn` 直接填写完整的 MySQL DSN，格式如 `USER:PASSWORD@tcp(DB_HOST:PORT)/DB_NAME`。项目配置提交进仓库时密码也会一起提交；不希望这样时改用 `dsn_env`，像上例的 `events` 一样，在启动 `cr` 或 `cr web` 的环境中设置该变量。为每个账号授予所需库表的 `SELECT` 权限即可。项目配置按来源名覆盖字段，`"mysql": {"events": null}` 关闭单个来源，`"mysql": null` 关闭全部来源。
 
 模型会看到来源名称和用途说明。例如查 350 级所需经验时，可向 `mysql_query` 传入以下参数。
 

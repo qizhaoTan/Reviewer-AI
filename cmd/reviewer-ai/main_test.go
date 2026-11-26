@@ -27,6 +27,9 @@ func TestOptionalMySQLTools(t *testing.T) {
 		{"invalid DSN", configured, "private-invalid-value", "valid MySQL DSN"},
 		{"missing database", configured, "reader:password@/", "database name"},
 		{"configured", configured, "reader:password@/game", ""},
+		{"inline DSN", map[string]*config.MySQL{"game": {DSN: "reader:password@/game"}}, "", ""},
+		{"inline DSN wins over environment", map[string]*config.MySQL{"game": {DSN: "reader:password@/game", DSNEnv: env}}, "private-invalid-value", ""},
+		{"invalid inline DSN", map[string]*config.MySQL{"game": {DSN: "private-invalid-value"}}, "", "valid MySQL DSN"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv(env, tt.dsn)

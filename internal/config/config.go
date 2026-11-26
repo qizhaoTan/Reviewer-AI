@@ -94,8 +94,22 @@ func (c Critique) MaxTurnsOrDefault() int {
 
 // MySQL describes one named, read-only configuration database.
 type MySQL struct {
+	// DSN is the connection string itself and takes precedence over DSNEnv.
+	DSN string `json:"dsn"`
+	// DSNEnv names the environment variable holding the connection string.
 	DSNEnv      string `json:"dsn_env"`
 	Description string `json:"description"`
+}
+
+// ResolveDSN returns the inline DSN, or the value of the DSNEnv variable.
+func (m MySQL) ResolveDSN() (string, error) {
+	if strings.TrimSpace(m.DSN) != "" {
+		return m.DSN, nil
+	}
+	if dsn := os.Getenv(m.DSNEnv); dsn != "" {
+		return dsn, nil
+	}
+	return "", fmt.Errorf("environment variable %q is empty; set it to the read-only account's DSN, or write the DSN in \"dsn\" instead", m.DSNEnv)
 }
 
 // File 是 config.json 的顶层结构。
@@ -169,8 +183,15 @@ func (f *File) validateMySQL() error {
 		if strings.TrimSpace(name) == "" {
 			return fmt.Errorf("mysql database name is empty; give each database a name")
 		}
+		if strings.TrimSpace(db.DSN) != "" {
+			continue
+		}
 		if strings.TrimSpace(db.DSNEnv) == "" {
-			return fmt.Errorf("mysql[%q].dsn_env is empty; specify the environment variable containing its DSN", name)
+			return fmt.Errorf("mysql[%q] has no DSN; set \"dsn\" to the connection string or \"dsn_env\" to the environment variable holding it", name)
+		}
+		// Never echo the value: it is most likely a DSN containing a password.
+		if strings.ContainsAny(db.DSNEnv, "@:/()") {
+			return fmt.Errorf("mysql[%q].dsn_env looks like a DSN, but it must name an environment variable; move the connection string to \"dsn\"", name)
 		}
 	}
 	return nil

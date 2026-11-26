@@ -149,7 +149,7 @@ Create `~/.reviewer/config.json`. Use `-config` or the `$REVIEWER_AI_CONFIG` env
 | `critique.max_turns` | Maximum number of tool-call turns for verifying one finding. |
 | `ignore` | Optional array of file exclusion globs; empty by default. Applies to Git diffs, `read_file`, `glob`, and `grep`. `no_ignore` does not bypass these rules. |
 | `grep_ignore` | Extra exclusion globs for `grep` only. Defaults to an empty list and uses the same syntax as `ignore`. The exclusions apply even with an explicit search glob or `no_ignore`. |
-| `mysql` | Optional named MySQL sources. For each source, `dsn_env` names the environment variable containing its connection string and `description` tells the model when to use it. |
+| `mysql` | Optional named MySQL sources. For each source, `dsn` holds its connection string (or `dsn_env` names the environment variable containing it; `dsn` wins when both are set) and `description` tells the model when to use it. |
 | `auto_stage` | When `true`, runs `git add -A` before reviewing. |
 | `language_prompt` | Optional output-language instruction appended verbatim to the system prompt. If omitted, the default is `- Your response needs to be in Chinese!!!（你的回复必须使用中文）`. Set it as above for English, or use an empty string (`""`) to leave the language up to the model. |
 
@@ -183,7 +183,7 @@ Add any number of named sources to the project's `.reviewer/config.json`. Choose
   "mysql": {
     "game_config": {
       "description": "Character levels, experience requirements, and stats. Use this source to check the experience required for a level.",
-      "dsn_env": "REVIEWER_GAME_CONFIG_DSN"
+      "dsn": "USER:PASSWORD@tcp(DB_HOST:PORT)/DB_NAME"
     },
     "events": {
       "description": "Limited-time event conditions, dates, and rewards. Use this source to check event rules.",
@@ -193,7 +193,7 @@ Add any number of named sources to the project's `.reviewer/config.json`. Choose
 }
 ```
 
-Set both environment variables before starting `cr` or `cr web`. Each variable holds a MySQL DSN in the form `USER:PASSWORD@tcp(DB_HOST:PORT)/DB_NAME`. Grant each account `SELECT` only on the tables it needs. Project settings override individual fields by source name. Set `"mysql": {"events": null}` to disable one source or `"mysql": null` to disable all sources.
+`dsn` takes the MySQL DSN directly, in the form `USER:PASSWORD@tcp(DB_HOST:PORT)/DB_NAME`. Committing the project config also commits the password; when that is not acceptable, use `dsn_env` instead and set the variable before starting `cr` or `cr web`, as `events` does above. Grant each account `SELECT` only on the tables it needs. Project settings override individual fields by source name. Set `"mysql": {"events": null}` to disable one source or `"mysql": null` to disable all sources.
 
 The model sees the source names and their descriptions. To look up the experience required for level 350, it can call `mysql_query` with these arguments.
 

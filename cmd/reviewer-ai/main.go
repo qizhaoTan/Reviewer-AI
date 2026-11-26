@@ -325,9 +325,9 @@ func readOnlyTools(cfg *config.File) ([]tool.ITool, string, error) {
 		if source == nil {
 			continue
 		}
-		dsn := os.Getenv(source.DSNEnv)
-		if dsn == "" {
-			return nil, "", fmt.Errorf("MySQL source %q: set environment variable %q to the read-only account's DSN", name, source.DSNEnv)
+		dsn, err := source.ResolveDSN()
+		if err != nil {
+			return nil, "", fmt.Errorf("MySQL source %q: %w", name, err)
 		}
 		sources[name] = tool.MySQLSource{Description: source.Description, DSN: dsn}
 	}

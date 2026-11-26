@@ -59,6 +59,16 @@ func TestLoad(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "MySQL source with inline DSN",
+			content: `{"mysql":{"items":{"dsn":"reader:pw@tcp(10.0.0.1:3306)/items"}}}`,
+			want:    &File{MySQL: map[string]*MySQL{"items": {DSN: "reader:pw@tcp(10.0.0.1:3306)/items"}}},
+		},
+		{
+			name:    "DSN written into dsn_env",
+			content: `{"mysql":{"items":{"dsn_env":"reader:pw@tcp(10.0.0.1:3306)/items"}}}`,
+			wantErr: true,
+		},
+		{
 			name: "malformed json: trailing comma",
 			content: `{
 				"models": {},

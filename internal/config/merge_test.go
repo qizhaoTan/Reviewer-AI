@@ -13,6 +13,7 @@ func TestLoadMerged(t *testing.T) {
 		name, base, project string
 		wantErr             bool
 		errContains         []string
+		errOmits            []string
 		wantMySQL           map[string]*MySQL
 		check               func(*testing.T, *File)
 	}{
@@ -81,7 +82,9 @@ func TestLoadMerged(t *testing.T) {
 		},
 		{name: "project clears MySQL config with null", base: `{"mysql":{"items":{"dsn_env":"ITEM_DSN"}}}`, project: `{"mysql":null}`},
 		{name: "project completes MySQL source", base: `{"mysql":{"items":{"description":"Items"}}}`, project: `{"mysql":{"items":{"dsn_env":"ITEM_DSN"}}}`, wantMySQL: map[string]*MySQL{"items": {DSNEnv: "ITEM_DSN", Description: "Items"}}},
-		{name: "enabled database needs DSN environment variable", project: `{"mysql":{"items":{"description":"Items"}}}`, wantErr: true, errContains: []string{"mysql", "items", "dsn_env"}},
+		{name: "project inline DSN completes global source", base: `{"mysql":{"items":{"dsn_env":"ITEM_DSN"}}}`, project: `{"mysql":{"items":{"dsn":"reader:pw@/items"}}}`, wantMySQL: map[string]*MySQL{"items": {DSN: "reader:pw@/items", DSNEnv: "ITEM_DSN"}}},
+		{name: "DSN in dsn_env is rejected without echoing it", project: `{"mysql":{"items":{"dsn_env":"reader:secretpw@tcp(10.0.0.1:3306)/items"}}}`, wantErr: true, errContains: []string{"items", "dsn_env", "\"dsn\""}, errOmits: []string{"secretpw"}},
+		{name: "enabled database needs DSN environment variable", project: `{"mysql":{"items":{"description":"Items"}}}`, wantErr: true, errContains: []string{"mysql", "items", "dsn", "dsn_env"}},
 		{name: "enabled database needs a name", project: `{"mysql":{"   ":{"dsn_env":"ITEM_DSN"}}}`, wantErr: true, errContains: []string{"mysql", "name"}},
 		{name: "invalid project JSON", base: `{}`, project: `{`, wantErr: true},
 		{name: "invalid base not hidden by project", base: `{"auto_stage":"yes"}`, project: `{"auto_stage":false}`, wantErr: true},
@@ -112,6 +115,11 @@ func TestLoadMerged(t *testing.T) {
 			f, err := LoadMerged(base, dir)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("error=%v", err)
+			}
+			for _, part := range tt.errOmits {
+				if strings.Contains(err.Error(), part) {
+					t.Errorf("error %q leaks %q", err, part)
+				}
 			}
 			for _, part := range tt.errContains {
 				if !strings.Contains(err.Error(), part) {
